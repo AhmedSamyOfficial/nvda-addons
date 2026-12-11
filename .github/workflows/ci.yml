@@ -1,0 +1,62 @@
+name: Add-on tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    name: Find the add-ons
+    runs-on: ubuntu-latest
+    outputs:
+      addons: ${{ steps.find.outputs.addons }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find every folder that has an add-on and a test suite
+        id: find
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import pathlib
+
+          roots = []
+          for test in sorted(pathlib.Path(".").rglob("tools/test_addon.py")):
+              root = test.parent.parent
+              if (root / "addon" / "manifest.ini").is_file():
+                  roots.append(str(root))
+          # An empty matrix stops the job from starting, so keep one placeholder.
+          print("addons=" + json.dumps(roots or ["(none)"]))
+          PY
+
+      - name: List the add-ons found
+        run: echo '${{ steps.find.outputs.addons }}'
+
+  test:
+    name: Test ${{ matrix.addon }}
+    needs: discover
+    if: needs.discover.outputs.addons != '["(none)"]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        addon: ${{ fromJSON(needs.discover.outputs.addons) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run the test suite
+        working-directory: ${{ matrix.addon }}
+        run: python3 tools/test_addon.py
+
+      - name: Check the package builds
+        working-directory: ${{ matrix.addon }}
+        if: hashFiles(format('{0}/tools/build_addon.py', matrix.addon)) != ''
+        run: python3 tools/build_addon.py --check
